@@ -12,7 +12,7 @@ dotenv.config();
 const app = express();
 const PORT = 3000;
 
-cron.schedule("*/5 * * * *", async () => {
+cron.schedule("0 12 * * 0", async () => {
   console.log("Begin scrape job");
 
   // 1. check if cards collection exists in typesense, if not create it
