@@ -1,0 +1,20 @@
+services:
+  typesense:
+    image: typesense/typesense:29.0
+    restart: on-failure
+    ports:
+      - 8108:8108
+    volumes:
+      - ./typesense-data:/data
+    command: '--data-dir /data --api-key=${TYPESENSE_API_KEY} --enable-cors'
+    environment:
+      - TYPESENSE_API_KEY=${TYPESENSE_API_KEY}
+  express:
+    build:
+      context: .
+    container_name: scryfall-scrape-cronjob
+    image: scryfall-scrape
+    restart: always
+    env_file: ./.env
+    ports: 
+      - 3000:3000
