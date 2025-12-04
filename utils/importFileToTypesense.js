@@ -30,11 +30,13 @@ export default function doImport(typesenseClient, fileName) {
 
   rl.on("close", async () => {
     console.log(`Failed to parse ${parseFailCount} lines from ${fileName}`);
+    reportHeapUsage();
     try {
       const importResult = await typesenseClient
         .collections("cards")
         .documents()
         .import(cards, {action: "upsert", batch_size: 100});
+      reportHeapUsage();
 
       const [success, fail] = importResult.reduce(
         (acc, curr) => {
