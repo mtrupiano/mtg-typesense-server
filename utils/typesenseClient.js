@@ -6,7 +6,7 @@ export default function makeClient(overrides = {}) {
     nodes: [
       {
         host: process.env.TYPESENSE_URL,
-        port: "8108",
+        port: process.env.TYPESENSE_PORT ?? "8108",
         protocol: "http",
       },
     ],

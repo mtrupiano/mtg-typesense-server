@@ -1,8 +1,11 @@
-# Build stage: npm is only needed to install dependencies
+# Build stage: install production dependencies exactly as pinned in
+# pnpm-lock.yaml. Keep the pnpm version in step with "packageManager" in
+# package.json. node-linker=hoisted gives a flat node_modules (no symlinks).
 FROM node:26-alpine AS deps
 WORKDIR /app
-COPY ./package*.json ./
-RUN npm i --omit=dev && npm cache clean --force
+RUN npm install -g pnpm@10.23.0
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --prod --frozen-lockfile --config.node-linker=hoisted
 
 # Runtime stage: same base, but with npm/npx/corepack removed. The npm CLI
 # bundles its own dependencies (e.g. tar) that carry CVEs and are never used
@@ -10,10 +13,12 @@ RUN npm i --omit=dev && npm cache clean --force
 FROM node:26-alpine
 ENV NODE_ENV=production
 
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# apk upgrade picks up Alpine security fixes released since the base image
+# was built (CI's Trivy scan fails the build on fixable HIGH/CRITICAL CVEs)
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
-    # The scrape writes cards.json into /app, so the non-root user must own it
     && mkdir -p /app && chown node:node /app
 WORKDIR /app
 

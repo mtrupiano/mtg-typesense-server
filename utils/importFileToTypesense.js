@@ -43,7 +43,9 @@ export default async function doImport(typesenseClient, fileName, log = logger) 
       const importResult = await typesenseClient
         .collections("cards")
         .documents()
-        .import(cards.slice(i, i + BATCH_SIZE), {action: "upsert"});
+        // throwOnFail: false so one rejected document is counted below instead
+        // of the client throwing and aborting the whole scrape
+        .import(cards.slice(i, i + BATCH_SIZE), {action: "upsert", throwOnFail: false});
       let success = 0;
       let fail = 0;
       for (const result of importResult) {

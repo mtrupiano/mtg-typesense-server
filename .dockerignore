@@ -5,3 +5,8 @@
 keys.json
 cards.json
 cards.jsonl
+test/
+docs/
+.github/
+.nvmrc
+eslint.config.js

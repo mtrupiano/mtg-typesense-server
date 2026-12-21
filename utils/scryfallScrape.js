@@ -2,6 +2,9 @@ import axios from "axios";
 import {createWriteStream} from "node:fs";
 import {pipeline} from "node:stream/promises";
 import {createGunzip} from "node:zlib";
+import {randomUUID} from "node:crypto";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import doImport from "./importFileToTypesense.js";
 import makeClient from "./typesenseClient.js";
 import logger from "./logger.js";
@@ -36,12 +39,15 @@ export default async function scrape(log = logger) {
     }
   }
 
-  // 2. fetch file download link from scryfall API
-  const filePath = "./cards.jsonl";
+  // 2. fetch file download link from scryfall API. The URL is overridable so
+  // tests can point it at a local fake.
+  const bulkDataUrl =
+    process.env.SCRYFALL_BULK_DATA_URL ??
+    "https://api.scryfall.com/bulk-data/oracle-cards";
+  // Unique name in the temp dir, so concurrent runs or tests never share a file
+  const filePath = join(tmpdir(), `scryfall-oracle-cards-${randomUUID()}.jsonl`);
 
-  const {data} = await scryfall.get(
-    "https://api.scryfall.com/bulk-data/oracle-cards"
-  );
+  const {data} = await scryfall.get(bulkDataUrl);
 
   if (!data.jsonl_download_uri) {
     throw new Error("Scryfall bulk-data response had no jsonl_download_uri");
