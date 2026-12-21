@@ -13,7 +13,9 @@ dotenv.config();
 const app = express();
 const PORT = process.env.EXPRESS_PORT;
 
-cron.schedule("0 12 * * 0", scrape);
+cron.schedule("0 12 * * 0", () =>
+  scrape().catch((e) => console.error("Scheduled scrape failed", e))
+);
 
 app.listen(PORT, () => {
   console.log(`Server running at http://localhost:${PORT}`);
@@ -26,10 +28,10 @@ app.post("/run-scrape", async (req, res) => {
     return res.status(401).send("Invalid credentials");
   }
   try {
-    await scrape();
-    res.send("Scryfall scrape completed");
+    const {totalSuccess, totalFail} = await scrape();
+    res.json({message: "Scryfall scrape completed", totalSuccess, totalFail});
   } catch (e) {
     console.log(e);
-    res.status(500).send(e);
+    res.status(500).send(e instanceof Error ? e.message : String(e));
   }
 });

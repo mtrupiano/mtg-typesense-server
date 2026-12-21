@@ -2,3 +2,6 @@
 **/node_modules
 .git/
 **/typesense-data
+keys.json
+cards.json
+cards.jsonl

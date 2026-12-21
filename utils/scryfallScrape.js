@@ -1,7 +1,17 @@
 import axios from "axios";
 import {createWriteStream} from "node:fs";
+import {pipeline} from "node:stream/promises";
+import {createGunzip} from "node:zlib";
 import doImport from "./importFileToTypesense.js";
 import makeClient from "./typesenseClient.js";
+
+// Scryfall asks API clients to send a User-Agent and an Accept header
+const scryfall = axios.create({
+  headers: {
+    "User-Agent": "mtg-typesense-scrape/1.0",
+    Accept: "application/json;q=0.9,*/*;q=0.8",
+  },
+});
 
 export default async function scrape() {
   console.log("Begin scrape job");
@@ -24,31 +34,40 @@ export default async function scrape() {
   }
 
   // 2. fetch file download link from scryfall API
-  const filePath = "./cards.json";
+  const filePath = "./cards.jsonl";
 
-  const {data} = await axios.get(
+  const {data} = await scryfall.get(
     "https://api.scryfall.com/bulk-data/oracle-cards"
   );
 
-  // 3. download file
-  if (data.download_uri) {
-    console.log("Attempting bulk scryfall download");
-    try {
-      const writeStream = createWriteStream(filePath);
-      const fileDownload = await axios.get(data.download_uri, {
-        responseType: "stream",
-      });
-      fileDownload.data.pipe(writeStream);
-      writeStream.on("finish", () => {
-        console.log("Scryfall file download complete");
-        // 4. import into typesense
-        doImport(typesenseClient, filePath);
-      });
-    } catch (e) {
-      console.log("Error downloading file");
-      throw e;
-    }
+  if (!data.jsonl_download_uri) {
+    throw new Error("Scryfall bulk-data response had no jsonl_download_uri");
   }
+
+  // 3. download the gzipped JSON Lines file, decompressing it as it streams
+  // to disk. The file is served as application/gzip (not Content-Encoding),
+  // so axios does not decompress it for us.
+  console.log(
+    `Attempting bulk scryfall download (${data.compressed_size ?? "?"} bytes compressed)`
+  );
+  try {
+    const fileDownload = await scryfall.get(data.jsonl_download_uri, {
+      responseType: "stream",
+      decompress: false,
+    });
+    await pipeline(
+      fileDownload.data,
+      createGunzip(),
+      createWriteStream(filePath)
+    );
+    console.log("Scryfall file download complete");
+  } catch (e) {
+    console.log("Error downloading file");
+    throw e;
+  }
+
+  // 4. import into typesense
+  return doImport(typesenseClient, filePath);
 }
 
 function createCardsCollection(client) {
