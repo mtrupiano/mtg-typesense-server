@@ -129,41 +129,107 @@ docker compose logs express --no-log-prefix | jq -c 'select(.runId=="<runId>")'
 
 Logs are capped at 5 × 10 MB per container by the compose file.
 
-Rollback (until automated deploys exist): `git checkout <previous-commit>`
-and rerun the `up -d --build` command from step 5.
+These `docker compose` commands need the compose file, so run them from a
+checkout. From anywhere, `docker logs scryfall-scrape-cronjob` works too.
+
+For rollback, see [Rolling back](#rolling-back) below.
 
 ---
 
-## 8. Later: install the self-hosted runner (Phase 2)
+## 8. Install the self-hosted runner (automated deploys)
 
-Do this when the deploy workflow is added to the repo.
+After this, every push to `main` that passes CI is deployed automatically by
+the `Deploy to production` job in `.github/workflows/ci.yml`, which runs
+`scripts/deploy.sh` on this machine. Do steps 1–6 above first.
 
-1. Create a dedicated user that can run Docker:
+1. Make sure `bash`, `curl` and `git` are installed (`git` is optional but
+   makes checkouts faster).
+2. Create a dedicated user that can run Docker and read the production env
+   file:
    ```sh
    sudo useradd -m -s /bin/bash gh-runner
    sudo usermod -aG docker gh-runner
-   sudo chown -R gh-runner: /opt/mtg-scrape/.env   # runner needs to read it
+   sudo chown gh-runner: /opt/mtg-scrape/.env
    ```
    Membership in the `docker` group is root-equivalent. That is acceptable
    here only because the repo is private and you are its only writer.
-2. On GitHub: **repo → Settings → Actions → Runners → New self-hosted
-   runner → Linux x64**. Run the shown download and `config.sh` commands as
-   `gh-runner`, adding `--labels prod` when prompted for labels.
-3. Install it as a service so it survives reboots:
-   ```sh
-   cd ~gh-runner/actions-runner
-   sudo ./svc.sh install gh-runner
-   sudo ./svc.sh start
-   ```
-4. Set the runner's environment, so deploy jobs see the fixed paths. In
-   `~gh-runner/actions-runner/.env` add:
+3. On GitHub: **repo → Settings → Actions → Runners → New self-hosted
+   runner → Linux x64**. Run the download and `config.sh` commands it shows
+   as `gh-runner` (`sudo -iu gh-runner`). When `config.sh` asks for
+   additional labels, enter `prod`. The deploy job only runs on a runner
+   labelled `self-hosted, linux, x64, prod`.
+4. Give the runner the production paths. Create
+   `~gh-runner/actions-runner/.env` containing:
    ```
    ENV_FILE=/opt/mtg-scrape/.env
    DATA_DIR=/opt/mtg-scrape/typesense-data
    ```
-   Then `sudo ./svc.sh stop && sudo ./svc.sh start`.
+5. Install and start it as a service so it survives reboots. Run this as
+   your **default sudo user** (e.g. `opc` or `ubuntu`), not as `gh-runner`:
+   installing writes a systemd unit, which needs root, and `gh-runner` has
+   no sudo. The trailing `gh-runner` argument is the user the service runs
+   as. `sudo bash -c` is used because `/home/gh-runner` usually isn't
+   readable by other users.
+   ```sh
+   sudo bash -c 'cd /home/gh-runner/actions-runner && ./svc.sh install gh-runner && ./svc.sh start && ./svc.sh status'
+   ```
+   It should show as **Idle** under Settings → Actions → Runners.
 
-The deploy workflow will build `scryfall-scrape:sha-<commit>` on this
-machine, run `docker compose --env-file "$ENV_FILE" up -d express` with
-`IMAGE_TAG` set, wait for `/healthz`, and roll back to the previous tag if
-the check fails.
+   On Oracle Linux (SELinux enforcing), if the status shows
+   `status=203/EXEC`, allow systemd to execute the runner's scripts:
+   ```sh
+   sudo chcon -R -t bin_t /home/gh-runner/actions-runner/runsvc.sh /home/gh-runner/actions-runner/bin
+   sudo systemctl restart 'actions.runner.*'
+   ```
+6. Trigger the first automated deploy: **Actions → CI → Run workflow** on
+   `main`. Watch the `Deploy to production` job, then check
+   `curl -s localhost:3000/healthz | jq`.
+7. Retire the old manual checkout (`$OLD_CHECKOUT`) once that works. It
+   holds no data any more.
+
+### What a deploy does
+
+`scripts/deploy.sh <commit>`:
+
+1. Notes which image is running now (by image ID).
+2. Builds `scryfall-scrape:sha-<first 12 chars of commit>` on this machine.
+3. Runs `docker compose --env-file "$ENV_FILE" up -d` with that tag.
+   Typesense is left alone if it's already running.
+4. Polls `http://127.0.0.1:3000/healthz` for up to 90 seconds. If the
+   container crash-loops it gives up after 3 restarts.
+5. **Healthy:** tags the image `:latest` and keeps the 3 newest `sha-*`
+   images, removing older ones.
+   **Unhealthy:** prints the container's recent logs, restarts the
+   previous image (tagged `:rollback`), and fails the job, so you see a red
+   run on GitHub. The failed image is kept for debugging.
+
+Deploys never overlap and are never cancelled halfway, even if you push
+again while one is running.
+
+### Rolling back
+
+- **From GitHub:** open an earlier successful run of the CI workflow and use
+  **Re-run jobs → Re-run all jobs**. A re-run deploys that run's commit.
+  GitHub allows re-runs for 30 days.
+- **On the server, to an image that's still there:**
+  ```sh
+  docker image ls scryfall-scrape   # pick a sha-* tag
+  cd ~gh-runner/actions-runner/_work/*/*   # the runner's checkout
+  IMAGE_TAG=sha-<tag> docker compose --env-file /opt/mtg-scrape/.env up -d --no-build express
+  ```
+- **On the server, any commit:** from a checkout of that commit, run
+  `ENV_FILE=/opt/mtg-scrape/.env DATA_DIR=/opt/mtg-scrape/typesense-data scripts/deploy.sh "$(git rev-parse HEAD)"`.
+
+A manual rollback is undone by the next push to `main`, so fix or revert the
+bad commit on `main` too.
+
+### Troubleshooting
+
+- **Deploy job stays "Queued":** the runner is offline or missing the
+  `prod` label. Check `systemctl status 'actions.runner.*'` and the
+  runner's labels in Settings → Actions → Runners.
+- **`ENV_FILE must point at the production .env`:** step 4 is missing, or
+  the service wasn't restarted after creating `.env`.
+- **Permission denied on the docker socket:** `gh-runner` isn't in the
+  `docker` group, or the service was started before it was added. Restart
+  the service.

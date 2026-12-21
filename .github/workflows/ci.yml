@@ -6,10 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push to the same branch/PR cancels the older run
+# A newer push to the same branch/PR cancels the older run. On main, runs
+# queue instead, so a deploy is never cancelled halfway through.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -80,3 +81,27 @@ jobs:
             --exit-code 1 \
             --no-progress \
             scryfall-scrape:ci
+
+  # Runs on the production server's self-hosted runner (see
+  # docs/server-runbook.md, step 8), only after both jobs above pass, and only
+  # for main. The runner's environment provides ENV_FILE and DATA_DIR.
+  #
+  # Rollback: re-run this job from an older run on the Actions tab (it
+  # redeploys that run's commit), or run scripts/deploy.sh on the server.
+  deploy:
+    name: Deploy to production
+    needs: [test, docker]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, linux, x64, prod]
+    timeout-minutes: 20
+    # One deploy at a time, across all runs; never cancel one in progress
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Deploy
+        run: scripts/deploy.sh "$GITHUB_SHA"

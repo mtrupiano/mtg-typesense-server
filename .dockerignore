@@ -10,3 +10,4 @@ docs/
 .github/
 .nvmrc
 eslint.config.js
+scripts/
