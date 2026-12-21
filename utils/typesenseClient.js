@@ -1,6 +1,7 @@
 import typesense from "typesense";
 
-export default function makeClient() {
+/** @param {object} [overrides] extra Typesense client options, e.g. numRetries */
+export default function makeClient(overrides = {}) {
   return new typesense.Client({
     nodes: [
       {
@@ -11,5 +12,7 @@ export default function makeClient() {
     ],
     apiKey: process.env.TYPESENSE_API_KEY,
     connectionTimeoutSeconds: 3,
+    logLevel: "warn",
+    ...overrides,
   });
 }

@@ -2,12 +2,15 @@ import {createReadStream} from "node:fs";
 import {unlink} from "node:fs/promises";
 import readline from "node:readline";
 import reportHeapUsage from "./reportHeapUsage.js";
+import logger from "./logger.js";
+
+const BATCH_SIZE = 100;
 
 /**
  * Upserts every card in the downloaded Scryfall file into Typesense, then
  * deletes the file. Resolves with the totals once the whole import is done.
  */
-export default async function doImport(typesenseClient, fileName) {
+export default async function doImport(typesenseClient, fileName, log = logger) {
   // The file is JSON Lines (one card object per line), so read it line by line
   const rl = readline.createInterface({
     input: createReadStream(fileName),
@@ -24,23 +27,23 @@ export default async function doImport(typesenseClient, fileName) {
       cards.push(JSON.parse(line));
     } catch (e) {
       parseFailCount++;
-      console.log(`Failed to parse line ${lineNumber}: ${e.message}`);
+      log.warn({lineNumber, err: e}, "failed to parse line");
     }
   }
 
-  console.log(
-    `Parsed ${cards.length} cards, failed to parse ${parseFailCount} lines`
+  log.info(
+    {parsed: cards.length, parseFailCount, heap: reportHeapUsage()},
+    "parsed bulk file"
   );
-  reportHeapUsage();
 
   let totalSuccess = 0;
   let totalFail = 0;
   try {
-    for (let i = 0; i < cards.length; i += 100) {
+    for (let i = 0; i < cards.length; i += BATCH_SIZE) {
       const importResult = await typesenseClient
         .collections("cards")
         .documents()
-        .import(cards.slice(i, i + 100), {action: "upsert"});
+        .import(cards.slice(i, i + BATCH_SIZE), {action: "upsert"});
       let success = 0;
       let fail = 0;
       for (const result of importResult) {
@@ -48,30 +51,28 @@ export default async function doImport(typesenseClient, fileName) {
           success++;
         } else {
           fail++;
+          log.warn({error: result.error, document: result.document}, "document upsert failed");
         }
       }
       totalSuccess += success;
       totalFail += fail;
-      console.log({success, fail});
+      log.debug({batchStart: i, success, fail}, "batch imported");
     }
-    reportHeapUsage();
 
-    console.log(`Document upsert: ${totalSuccess} success, ${totalFail} fail`);
-    return {totalSuccess, totalFail};
+    log.info(
+      {totalSuccess, totalFail, parseFailCount, heap: reportHeapUsage()},
+      "document upsert complete"
+    );
+    return {totalSuccess, totalFail, parseFailCount};
   } catch (e) {
-    console.error(`error importing data from ${fileName}`);
+    log.error({err: e, fileName}, "error importing data");
     throw e;
   } finally {
     try {
       await unlink(fileName);
-      console.log(`Successfully deleted ${fileName}`);
+      log.debug({fileName}, "deleted bulk file");
     } catch (err) {
-      if (err.code === "ENOENT") {
-        console.log("File not found");
-      } else {
-        console.log(err);
-        console.log(`Couldn't delete ${fileName}`);
-      }
+      log.warn({err, fileName}, "could not delete bulk file");
     }
   }
 }

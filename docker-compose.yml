@@ -1,20 +1,66 @@
+# Fixed project name so containers are the same whichever directory this runs
+# from (e.g. a CI runner's checkout vs. a manual checkout).
+name: mtg-typesense-scrape
+
+# Cap container logs so they can't fill the disk
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# Deploy-time overrides (all optional; defaults suit local development):
+#   DATA_DIR   - host path for Typesense data   (default ./typesense-data)
+#   ENV_FILE   - env file for the express app   (default ./.env)
+#   IMAGE_TAG  - tag of the scryfall-scrape image (default latest)
+# On the server, run compose with `--env-file "$ENV_FILE"` so
+# TYPESENSE_API_KEY below is filled from the same file.
 services:
   typesense:
     image: typesense/typesense:29.0
     restart: on-failure
+    # Bound to localhost only: the express container reaches Typesense over
+    # the compose network, so it doesn't need to be exposed publicly.
     ports:
-      - 8108:8108
+      - 127.0.0.1:8108:8108
     volumes:
-      - ./typesense-data:/data
+      - ${DATA_DIR:-./typesense-data}:/data
     command: '--data-dir /data --api-key=${TYPESENSE_API_KEY} --enable-cors'
     environment:
       - TYPESENSE_API_KEY=${TYPESENSE_API_KEY}
+    healthcheck:
+      # The image has bash but no curl/wget
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/8108 && printf "GET /health HTTP/1.0\r\n\r\n" >&3 && grep -q "\"ok\":true" <&3'
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+
   express:
     build:
       context: .
+    image: scryfall-scrape:${IMAGE_TAG:-latest}
     container_name: scryfall-scrape-cronjob
-    image: scryfall-scrape
     restart: always
-    env_file: ./.env
-    ports: 
+    env_file: ${ENV_FILE:-./.env}
+    ports:
       - 3000:3000
+    depends_on:
+      typesense:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging: *default-logging

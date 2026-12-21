@@ -30,3 +30,9 @@ yarn-error.log*
 .env*
 
 /typesense-data
+!.env.example
+
+# local secrets and downloaded bulk data
+keys.json
+cards.json
+cards.jsonl
