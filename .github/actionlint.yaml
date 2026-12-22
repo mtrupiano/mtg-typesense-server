@@ -1,4 +1,0 @@
-# Labels of our self-hosted runner, for actionlint
-self-hosted-runner:
-  labels:
-    - prod

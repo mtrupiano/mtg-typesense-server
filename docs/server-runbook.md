@@ -1,7 +1,7 @@
 # Server runbook
 
 Steps to move the Oracle Cloud server onto the new layout, turn on scrape
-alerts, and (later) install the GitHub Actions runner for automated deploys.
+alerts, and set up automated deploys from GitHub Actions.
 
 Conventions used below:
 
@@ -147,56 +147,41 @@ For rollback, see [Rolling back](#rolling-back) below.
 
 ---
 
-## 8. Install the self-hosted runner (automated deploys)
+## 8. Automated deploys over SSH
 
-After this, every push to `main` that passes CI is deployed automatically by
-the `Deploy to production` job in `.github/workflows/ci.yml`, which runs
-`scripts/deploy.sh` on this machine. Do steps 1–6 above first.
+Every push to `main` that passes CI is deployed by the `Deploy to production`
+job in `.github/workflows/ci.yml`. It connects to this server over SSH, and
+the server runs `scripts/server-deploy.sh`. Do steps 1–6 above first.
 
-1. Make sure `bash`, `curl` and `git` are installed (`git` is optional but
-   makes checkouts faster).
-2. Create a dedicated user that can run Docker and read the production env
-   file:
+Don't use a self-hosted runner: the repo is public, so a pull request from a
+fork could run code on the server.
+
+1. Install `git` and `curl`. Create the deploy user, if it doesn't exist (the
+   name dates from an earlier runner-based setup):
    ```sh
    sudo useradd -m -s /bin/bash gh-runner
    sudo usermod -aG docker gh-runner
    sudo chown gh-runner: /opt/mtg-scrape/.env
    ```
-   Membership in the `docker` group is root-equivalent. That is acceptable
-   here only because the repo is private and you are its only writer.
-3. On GitHub: **repo → Settings → Actions → Runners → New self-hosted
-   runner → Linux x64**. Run the download and `config.sh` commands it shows
-   as `gh-runner` (`sudo -iu gh-runner`). When `config.sh` asks for
-   additional labels, enter `prod`. The deploy job only runs on a runner
-   labelled `self-hosted, linux, x64, prod`.
-4. Give the runner the production paths. Create
-   `~gh-runner/actions-runner/.env` containing:
-   ```
-   ENV_FILE=/opt/mtg-scrape/.env
-   DATA_DIR=/opt/mtg-scrape/typesense-data
-   ```
-5. Install and start it as a service so it survives reboots. Run this as
-   your **default sudo user** (e.g. `opc` or `ubuntu`), not as `gh-runner`:
-   installing writes a systemd unit, which needs root, and `gh-runner` has
-   no sudo. The trailing `gh-runner` argument is the user the service runs
-   as. `sudo bash -c` is used because `/home/gh-runner` usually isn't
-   readable by other users.
+2. Install the deploy command, owned by root so the deploy user can't change
+   it. Repeat this whenever `scripts/server-deploy.sh` changes:
    ```sh
-   sudo bash -c 'cd /home/gh-runner/actions-runner && ./svc.sh install gh-runner && ./svc.sh start && ./svc.sh status'
+   curl -fsSL https://raw.githubusercontent.com/mtrupiano/mtg-typesense-server/main/scripts/server-deploy.sh -o /tmp/mtg-deploy
+   sudo install -m 755 -o root -g root /tmp/mtg-deploy /usr/local/bin/mtg-deploy
    ```
-   It should show as **Idle** under Settings → Actions → Runners.
-
-   On Oracle Linux (SELinux enforcing), if the status shows
-   `status=203/EXEC`, allow systemd to execute the runner's scripts:
-   ```sh
-   sudo chcon -R -t bin_t /home/gh-runner/actions-runner/runsvc.sh /home/gh-runner/actions-runner/bin
-   sudo systemctl restart 'actions.runner.*'
+3. Create a key with no passphrase, used only for deploys
+   (`ssh-keygen -t ed25519`). Put the public key on one line in
+   `/home/gh-runner/.ssh/authorized_keys`, limited to that command:
    ```
-6. Trigger the first automated deploy: **Actions → CI → Run workflow** on
-   `main`. Watch the `Deploy to production` job, then check
-   `curl -s localhost:3000/healthz | jq`.
-7. Retire the old manual checkout (`$OLD_CHECKOUT`) once that works. It
-   holds no data any more.
+   restrict,command="/usr/local/bin/mtg-deploy" ssh-ed25519 AAAA... github-actions-deploy
+   ```
+4. On GitHub, create an environment named `production` that only allows the
+   `main` branch, with these secrets:
+   - `DEPLOY_SSH_KEY`: the private key
+   - `DEPLOY_KNOWN_HOSTS`: the server's host key lines (`ssh-keygen -F <server-ip>`)
+   - `DEPLOY_HOST`: the server's address, as it appears in the known hosts
+5. Port 22 must accept connections from GitHub's runners, whose addresses
+   change. Keep password logins disabled in `sshd_config`.
 
 ### What a deploy does
 
@@ -210,7 +195,7 @@ the `Deploy to production` job in `.github/workflows/ci.yml`, which runs
    container crash-loops it gives up after 3 restarts.
 5. **Healthy:** tags the image `:latest` and keeps the 3 newest `sha-*`
    images, removing older ones.
-   **Unhealthy:** prints the container's recent logs, restarts the
+   **Unhealthy:** saves the container's recent logs on the server, restarts the
    previous image (tagged `:rollback`), and fails the job, so you see a red
    run on GitHub. The failed image is kept for debugging.
 
@@ -225,7 +210,7 @@ again while one is running.
 - **On the server, to an image that's still there:**
   ```sh
   docker image ls scryfall-scrape   # pick a sha-* tag
-  cd ~gh-runner/actions-runner/_work/*/*   # the runner's checkout
+  cd ~gh-runner/mtg-typesense-server   # the deploy checkout
   IMAGE_TAG=sha-<tag> docker compose --env-file /opt/mtg-scrape/.env up -d --no-build express
   ```
 - **On the server, any commit:** from a checkout of that commit, run
@@ -236,11 +221,14 @@ bad commit on `main` too.
 
 ### Troubleshooting
 
-- **Deploy job stays "Queued":** the runner is offline or missing the
-  `prod` label. Check `systemctl status 'actions.runner.*'` and the
-  runner's labels in Settings → Actions → Runners.
-- **`ENV_FILE must point at the production .env`:** step 4 is missing, or
-  the service wasn't restarted after creating `.env`.
-- **Permission denied on the docker socket:** `gh-runner` isn't in the
-  `docker` group, or the service was started before it was added. Restart
-  the service.
+- **`secret DEPLOY_... is not set`:** the secret is missing from the
+  `production` environment.
+- **`Host key verification failed`:** `DEPLOY_KNOWN_HOSTS` doesn't match the
+  server or the address in `DEPLOY_HOST`.
+- **`Permission denied (publickey)`:** the key isn't in `gh-runner`'s
+  `authorized_keys`, or that file's permissions are too open.
+- **`expected a full commit SHA`** when you connect by hand: the key
+  restriction is working.
+- **Health check failed:** the container's logs are in
+  `/home/gh-runner/last-failed-deploy.log` on the server. They aren't printed
+  in the job, because Actions logs are public.

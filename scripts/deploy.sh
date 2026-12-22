@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and deploys the current checkout on this machine, with a health check
-# and automatic rollback. Run by the CI deploy job on the self-hosted runner;
+# and automatic rollback. Run by CI over SSH (through scripts/server-deploy.sh);
 # can also be run by hand from a checkout on the server:
 #
 #   ENV_FILE=/opt/mtg-scrape/.env DATA_DIR=/opt/mtg-scrape/typesense-data \
@@ -11,7 +11,7 @@
 #   2. `docker compose up` with that tag (Typesense is started too if needed)
 #   3. poll /healthz until it returns 200
 #   4. success: tag the image :latest and prune old images
-#      failure: print logs, restart the previously running image, exit 1
+#      failure: save logs, restart the previously running image, exit 1
 set -euo pipefail
 
 SHA="${1:?usage: deploy.sh <git-commit-sha>}"
@@ -24,6 +24,7 @@ TAG="sha-${SHA:0:12}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3000/healthz}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-90}"
 KEEP_IMAGES="${KEEP_IMAGES:-3}"
+FAILURE_LOG="${FAILURE_LOG:-$HOME/last-failed-deploy.log}"
 
 cd "$(dirname "$0")/.."
 
@@ -81,8 +82,9 @@ if wait_for_health; then
   docker rmi "$IMAGE:rollback" >/dev/null 2>&1 || true
   log "deployed $IMAGE:$TAG"
 else
-  log "health check failed; recent logs:"
-  compose logs --no-log-prefix --tail 50 express || true
+  # Saved here, not printed: this script's output goes to public CI logs
+  (umask 077; compose logs --no-log-prefix --tail 200 express >"$FAILURE_LOG" 2>&1) || true
+  log "health check failed; container logs saved on the server in $FAILURE_LOG"
 
   if [[ -z "$prev_image" ]]; then
     log "no previous image to roll back to"

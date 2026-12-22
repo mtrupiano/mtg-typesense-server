@@ -42,6 +42,7 @@ utils/
   logger.js                   JSON-lines logger (pino)
   reportHeapUsage.js          Heap figures for log entries
 test/                         node:test suites; helpers.js fakes the external services
+scripts/server-deploy.sh      Entry point for CI's SSH deploys
 scripts/deploy.sh             Build, start, health check, roll back on failure
 docs/server-runbook.md        Production server setup and operations
 Dockerfile                    Production image (Alpine, non-root, npm removed)
@@ -123,8 +124,8 @@ printf %s "$KEY" | shasum -a 256         # add this hash to keyHashes.json as "<
 
 Every pull request and push to `main` runs lint, tests, an image build and a
 Trivy vulnerability scan. The same checks run weekly, along with a scan of the
-Typesense image. On `main`, if those pass, a self-hosted runner on the
-production server runs `scripts/deploy.sh`. It builds the image, starts it and
+Typesense image. On `main`, if those pass, CI connects to the
+production server over SSH and runs `scripts/deploy.sh`. It builds the image, starts it and
 polls `/healthz`, restoring the previous image if the new one isn't healthy.
 
 See [docs/server-runbook.md](docs/server-runbook.md) for server setup,
