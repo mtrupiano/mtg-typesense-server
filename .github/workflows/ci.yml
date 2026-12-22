@@ -103,26 +103,45 @@ jobs:
             --no-progress \
             typesense/typesense:29.0
 
-  # Runs on the production server's self-hosted runner (see
-  # docs/server-runbook.md, step 8), only after both jobs above pass, and only
-  # for main. The runner's environment provides ENV_FILE and DATA_DIR.
+  # Deploys over SSH, only after the jobs above pass, and only for main. The key
+  # is a secret of the "production" environment and the server restricts it to
+  # scripts/server-deploy.sh. Never use a self-hosted runner here: the repo is
+  # public, so a fork's PR could run code on it. See docs/server-runbook.md.
   #
   # Rollback: re-run this job from an older run on the Actions tab (it
-  # redeploys that run's commit), or run scripts/deploy.sh on the server.
+  # redeploys that run's commit).
   deploy:
     name: Deploy to production
     needs: [test, docker]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, linux, x64, prod]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions: {}
     timeout-minutes: 20
     # One deploy at a time, across all runs; never cancel one in progress
     concurrency:
       group: deploy-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Deploy
-        run: scripts/deploy.sh "$GITHUB_SHA"
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          : "${SSH_KEY:?secret DEPLOY_SSH_KEY is not set}"
+          : "${KNOWN_HOSTS:?secret DEPLOY_KNOWN_HOSTS is not set}"
+          : "${HOST:?secret DEPLOY_HOST is not set}"
+          umask 077
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/key" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o ConnectTimeout=20 \
+            -o ServerAliveInterval=30 \
+            "gh-runner@$HOST" "$GITHUB_SHA"
