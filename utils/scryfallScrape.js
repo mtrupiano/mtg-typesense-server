@@ -1,5 +1,6 @@
 import axios from "axios";
 import {createWriteStream} from "node:fs";
+import {rm} from "node:fs/promises";
 import {pipeline} from "node:stream/promises";
 import {createGunzip} from "node:zlib";
 import {randomUUID} from "node:crypto";
@@ -16,6 +17,10 @@ const scryfall = axios.create({
     Accept: "application/json;q=0.9,*/*;q=0.8",
   },
 });
+
+// Limit for the Scryfall requests, including the whole file download. Without
+// one, a stalled connection would hold the scrape lock until a restart.
+const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 /**
  * Downloads the Scryfall oracle-cards bulk file and upserts it into Typesense.
@@ -47,7 +52,10 @@ export default async function scrape(log = logger) {
   // Unique name in the temp dir, so concurrent runs or tests never share a file
   const filePath = join(tmpdir(), `scryfall-oracle-cards-${randomUUID()}.jsonl`);
 
-  const {data} = await scryfall.get(bulkDataUrl);
+  const signal = AbortSignal.timeout(
+    Number(process.env.SCRYFALL_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS
+  );
+  const {data} = await scryfall.get(bulkDataUrl, {signal});
 
   if (!data.jsonl_download_uri) {
     throw new Error("Scryfall bulk-data response had no jsonl_download_uri");
@@ -65,15 +73,18 @@ export default async function scrape(log = logger) {
     const fileDownload = await scryfall.get(data.jsonl_download_uri, {
       responseType: "stream",
       decompress: false,
+      signal,
     });
     await pipeline(
       fileDownload.data,
       createGunzip(),
-      createWriteStream(filePath)
+      createWriteStream(filePath),
+      {signal}
     );
     log.info({durationMs: Date.now() - downloadStart}, "download complete");
   } catch (e) {
     log.error({err: e}, "error downloading scryfall bulk file");
+    await rm(filePath, {force: true});
     throw e;
   }
 

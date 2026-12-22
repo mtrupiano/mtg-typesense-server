@@ -1,6 +1,9 @@
 import {test, before, after, beforeEach} from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import {gzipSync} from "node:zlib";
 
+import {createApp} from "../app.js";
 import runScrape, {
   describeError,
   getScrapeStatus,
@@ -105,6 +108,58 @@ test("on failure: rejects, records the error and pings /fail", async (t) => {
     "/ping/test-check/fail",
   ]);
   assert.match(heartbeat.pings[1].body, /ECONNREFUSED/);
+});
+
+test("a stalled download times out and releases the lock", async (t) => {
+  const typesense = await startFakeTypesense();
+  process.env.TYPESENSE_PORT = String(typesense.port);
+  // Sends part of the file, then nothing more
+  const stalled = http.createServer((req, res) => {
+    if (req.url === "/file") {
+      res.writeHead(200, {"content-type": "application/gzip"});
+      return res.write(gzipSync("{}\n").subarray(0, 12));
+    }
+    res.writeHead(200, {"content-type": "application/json"});
+    res.end(JSON.stringify({
+      jsonl_download_uri: `http://127.0.0.1:${stalled.address().port}/file`,
+    }));
+  });
+  await new Promise((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+  process.env.SCRYFALL_BULK_DATA_URL = `http://127.0.0.1:${stalled.address().port}/`;
+  process.env.SCRYFALL_TIMEOUT_MS = "300";
+  t.after(async () => {
+    process.env.SCRYFALL_BULK_DATA_URL = scryfall.bulkDataUrl;
+    delete process.env.SCRYFALL_TIMEOUT_MS;
+    stalled.closeAllConnections();
+    await new Promise((resolve) => stalled.close(resolve));
+    await typesense.close();
+  });
+
+  await assert.rejects(runScrape("test"));
+  assert.equal(getScrapeStatus().running, null);
+  assert.equal(heartbeat.pings.at(-1).path, "/ping/test-check/fail");
+});
+
+test("GET /healthz reports a failed scrape without its error text", async (t) => {
+  await assert.rejects(runScrape("test")); // its fake Typesense is stopped
+  assert.ok(getScrapeStatus().lastRun.error);
+
+  const app = createApp({
+    keyHashes: {},
+    healthClient: {
+      health: {retrieve: async () => ({ok: true})},
+      collections: () => ({retrieve: async () => ({num_documents: 1})}),
+    },
+  });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/healthz`);
+  const {lastScrape} = await res.json();
+  assert.equal(lastScrape.ok, false);
+  assert.equal("error" in lastScrape, false);
 });
 
 test("describeError unpacks empty AggregateErrors", () => {

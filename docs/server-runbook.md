@@ -104,15 +104,26 @@ curl -X POST -H "Authorization: $(grep '^API_KEY=' /opt/mtg-scrape/.env | cut -d
 
 Once this works, `$OLD_CHECKOUT` no longer holds any data or config.
 
-## 7. Optional: uptime monitor
+## 7. Remote access and uptime monitoring
 
-Add an HTTP check against `http://<server-ip>:3000/healthz` (Healthchecks.io
-does not do this; UptimeRobot's free tier or OCI Health Checks do). It
-returns 503 when Typesense is unreachable.
+Port 3000 is bound to localhost, so nothing outside the server can reach the
+app. You can remove port 3000 from the OCI ingress rules. To call it from your
+laptop, use an SSH tunnel:
 
-Note that `/healthz` is unauthenticated and includes the last scrape's error
-message. Restrict port 3000 in the security list to the IPs that need it if
-that matters to you.
+```sh
+ssh -L 3000:127.0.0.1:3000 <user>@<server-ip>
+curl -s localhost:3000/healthz    # in another terminal
+```
+
+An external uptime monitor needs an HTTPS reverse proxy in front of
+`/healthz`, which returns 503 when Typesense is unreachable.
+
+## Rotating the Typesense key
+
+1. Generate a key with `openssl rand -hex 32` and set it as
+   `TYPESENSE_API_KEY` in `/opt/mtg-scrape/.env`.
+2. Redeploy: **Actions → CI → Run workflow** on `main`. This recreates both
+   containers with the new key. The card data is kept.
 
 ## Day-to-day
 

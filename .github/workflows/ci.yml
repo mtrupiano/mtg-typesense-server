@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Weekly, to catch vulnerabilities published since the last push. Never deploys.
+  schedule:
+    - cron: "0 15 * * 1"
 
 # A newer push to the same branch/PR cancels the older run. On main, runs
 # queue instead, so a deploy is never cancelled halfway through.
@@ -81,6 +84,24 @@ jobs:
             --exit-code 1 \
             --no-progress \
             scryfall-scrape:ci
+
+  # Weekly only, so a finding in this third-party image can't block a deploy.
+  # Keep the tag in step with docker-compose.yml.
+  scan-typesense:
+    name: Scan Typesense image
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Scan image with Trivy
+        run: |
+          docker run --rm \
+            aquasec/trivy:0.77.0 image \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --no-progress \
+            typesense/typesense:29.0
 
   # Runs on the production server's self-hosted runner (see
   # docs/server-runbook.md, step 8), only after both jobs above pass, and only

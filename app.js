@@ -39,12 +39,16 @@ export function createApp({keyHashes, healthClient, runScrape = defaultRunScrape
       }
     }
     const ok = typesense === "ok";
+    // This endpoint is unauthenticated: the error text can contain internal
+    // addresses, so it stays in the logs
+    const lastScrape = lastRun && {...lastRun};
+    if (lastScrape) delete lastScrape.error;
     res.status(ok ? 200 : 503).json({
       ok,
       typesense,
       cardsCount,
       scrapeRunning: running,
-      lastScrape: lastRun,
+      lastScrape,
       uptimeSeconds: Math.round(process.uptime()),
     });
   });

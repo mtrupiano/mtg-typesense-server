@@ -18,7 +18,7 @@ x-logging: &default-logging
 services:
   typesense:
     image: typesense/typesense:29.0
-    restart: on-failure
+    restart: unless-stopped
     # Bound to localhost only: the express container reaches Typesense over
     # the compose network, so it doesn't need to be exposed publicly.
     ports:
@@ -48,8 +48,10 @@ services:
     container_name: scryfall-scrape-cronjob
     restart: always
     env_file: ${ENV_FILE:-./.env}
+    # Localhost only: this is plain HTTP and /run-scrape takes a key. For remote
+    # access, use an SSH tunnel or put an HTTPS proxy in front.
     ports:
-      - 3000:3000
+      - 127.0.0.1:3000:3000
     depends_on:
       typesense:
         condition: service_healthy
