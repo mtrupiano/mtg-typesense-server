@@ -19,6 +19,9 @@ services:
   typesense:
     image: typesense/typesense:29.0
     restart: unless-stopped
+    # Search is public. The server has 2 CPUs, so this leaves some for SSH, the
+    # HTTPS proxy and the scraper if Typesense is flooded with requests.
+    cpus: 1.5
     # Bound to localhost only: the express container reaches Typesense over
     # the compose network, so it doesn't need to be exposed publicly.
     ports:

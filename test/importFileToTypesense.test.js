@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp, writeFile, access} from "node:fs/promises";
+import {appendFile, mkdtemp, writeFile, access} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 
@@ -45,6 +45,33 @@ test("imports every JSONL line in batches of 100 and deletes the file", async ()
   assert.deepEqual(client.batches.map((b) => b.length), [100, 100, 50]);
   assert.equal(client.batches[0][0].name, "Test Card 0");
   assert.equal(await exists(file), false, "bulk file should be deleted");
+});
+
+test("imports while reading, without loading the whole file first", async () => {
+  const line = (card) => JSON.stringify({...card, padding: "x".repeat(2000)}) + "\n";
+  const file = await writeJsonl(makeCards(5000).map(line).join(""));
+  const client = fakeClient();
+
+  // Add a card to the end of the file during the first batch. It's only seen
+  // if most of the file is still unread at that point.
+  const {collections} = client;
+  let appended = false;
+  client.collections = () => ({
+    documents: () => ({
+      import: async (docs) => {
+        if (!appended) {
+          appended = true;
+          await appendFile(file, line({id: "late-card"}));
+        }
+        return collections().documents().import(docs);
+      },
+    }),
+  });
+
+  const result = await doImport(client, file);
+
+  assert.equal(result.totalSuccess, 5001);
+  assert.equal(client.batches.at(-1).at(-1).id, "late-card");
 });
 
 test("skips blank lines and counts unparseable ones without failing", async () => {
