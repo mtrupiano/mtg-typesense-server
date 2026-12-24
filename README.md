@@ -45,6 +45,7 @@ test/                         node:test suites; helpers.js fakes the external se
 scripts/server-deploy.sh      Entry point for CI's SSH deploys
 scripts/deploy.sh             Build, start, health check, roll back on failure
 docs/server-runbook.md        Production server setup and operations
+docs/frontend-setup.md        Connecting a browser app to Typesense
 Dockerfile                    Production image (Alpine, non-root, npm removed)
 docker-compose.yml            Typesense and the Express app
 .github/workflows/ci.yml      Lint, test, image scan, deploy
@@ -130,3 +131,6 @@ polls `/healthz`, restoring the previous image if the new one isn't healthy.
 
 See [docs/server-runbook.md](docs/server-runbook.md) for server setup,
 rollback, logs and troubleshooting.
+
+To search the cards from a browser app, see
+[docs/frontend-setup.md](docs/frontend-setup.md).
