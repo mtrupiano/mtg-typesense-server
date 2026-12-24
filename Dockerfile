@@ -28,4 +28,6 @@ COPY --chown=node:node . .
 USER node
 
 EXPOSE 3000
-CMD ["node", "--max-old-space-size=4076", "/app/index.js"]
+# The server has under 1 GB of memory, shared with Typesense. Cards are imported
+# in small batches, so a small heap is enough.
+CMD ["node", "--max-old-space-size=256", "/app/index.js"]
