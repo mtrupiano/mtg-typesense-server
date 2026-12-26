@@ -334,10 +334,23 @@ const text =
 
 ## 9. Add filters and sorting (optional)
 
-Only `name`, `type_line` and `oracle_text` are indexed, so filtering or sorting
-by anything else returns an error until you add the field.
+Besides the three searchable fields, the scraper's schema indexes these:
 
-**Update the existing collection.** Take a backup of the data directory first.
+| Field | Type | Use it to |
+| --- | --- | --- |
+| `layout` | string | filter, facet |
+| `cmc` | float | filter, sort, facet |
+| `released_at` | string (`YYYY-MM-DD`) | sort, filter by exact date |
+| `edhrec_rank` | int32 | filter, sort |
+| `color_identity` | string[] | filter, facet |
+| `rarity` | string | filter, facet |
+| `set_name` | string | filter, facet |
+
+Filtering or sorting by any other field returns an error until you add it.
+
+**Update an existing collection.** The scraper only uses its schema when it
+creates the collection, so one created before these fields were added needs this
+once. Skip any fields it already has. Take a backup of the data directory first.
 On the server, with `ADMIN_KEY` set as in step 5:
 
 ```sh
@@ -345,20 +358,21 @@ curl -s -X PATCH http://127.0.0.1:8108/collections/cards \
   -H "X-TYPESENSE-API-KEY: $ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{"fields":[
+    {"name":"layout","type":"string","optional":true,"facet":true},
     {"name":"cmc","type":"float","optional":true,"facet":true},
+    {"name":"released_at","type":"string","optional":true,"sort":true},
+    {"name":"edhrec_rank","type":"int32","optional":true},
     {"name":"color_identity","type":"string[]","optional":true,"facet":true},
     {"name":"rarity","type":"string","optional":true,"facet":true},
-    {"name":"set","type":"string","optional":true,"facet":true},
-    {"name":"edhrec_rank","type":"int32","optional":true}
+    {"name":"set_name","type":"string","optional":true,"facet":true}
   ]}'
 ```
 
 Cards already stored are indexed too, so no new scrape is needed. Searches keep
 working meanwhile, but writes wait, so don't run it during a scrape.
 
-**Update the code too.** Add the same fields to `createCardsCollection` in
-`utils/scryfallScrape.js`. The scraper only uses that schema when the collection
-doesn't exist, so without this a rebuilt index would lose the new fields.
+**Adding more fields later?** Also add them to `createCardsCollection` in
+`utils/scryfallScrape.js`, or a rebuilt index would lose them.
 
 **Use them in a search:**
 

@@ -114,6 +114,16 @@ function createCardsCollection(client) {
         optional: true,
         infix: true,
       },
+      // For filtering, sorting and faceting. Keep in sync with the PATCH command
+      // in docs/frontend-setup.md, which adds these to an existing collection.
+      {name: "layout", type: "string", optional: true, facet: true},
+      {name: "cmc", type: "float", optional: true, facet: true},
+      // An ISO date string: sorts correctly, but can't be filtered by range
+      {name: "released_at", type: "string", optional: true, sort: true},
+      {name: "edhrec_rank", type: "int32", optional: true},
+      {name: "color_identity", type: "string[]", optional: true, facet: true},
+      {name: "rarity", type: "string", optional: true, facet: true},
+      {name: "set_name", type: "string", optional: true, facet: true},
     ],
   });
 }

@@ -24,8 +24,14 @@ Only one scrape runs at a time. Cards are never deleted from the index, only
 added or updated.
 
 The collection declares `name`, `type_line` and `oracle_text` as searchable
-fields, all with infix search enabled. The other Scryfall fields are stored
-and returned with each card, but aren't indexed.
+fields, all with infix search enabled. It also indexes `layout`, `cmc`,
+`released_at`, `edhrec_rank`, `color_identity`, `rarity` and `set_name` for
+filtering, sorting and faceting. The other Scryfall fields are stored and
+returned with each card, but aren't indexed.
+
+The schema only applies when the collection is created. To add fields to an
+existing one, see
+[step 9 of the front-end guide](docs/frontend-setup.md#9-add-filters-and-sorting-optional).
 
 ## Project structure
 
@@ -134,3 +140,19 @@ rollback, logs and troubleshooting.
 
 To search the cards from a browser app, see
 [docs/frontend-setup.md](docs/frontend-setup.md).
+
+## To-do
+
+Once the front end is further along:
+
+- [ ] **Restrict CORS** to the front end's URL by adding `--cors-domains` to the
+      Typesense command in `docker-compose.yml`. See
+      [step 7 of the front-end guide](docs/frontend-setup.md#7-restrict-which-sites-can-call-it-recommended).
+- [ ] **Switch the front end to a scoped search key** that embeds
+      `limit_multi_searches` (about 10) and `search_cutoff_ms` (about 500).
+      Generate it from a new search-only key that stays secret, then delete the
+      current public key.
+- [ ] **Add rate limiting** before sharing the app widely: a Caddy build with the
+      [caddy-ratelimit](https://github.com/mholt/caddy-ratelimit) plugin (don't
+      compile it on the server, which is short on memory), or Cloudflare once
+      there's a domain.
