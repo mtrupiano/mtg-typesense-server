@@ -11,7 +11,7 @@ const BATCH_SIZE = 100;
  * deletes the file. Resolves with the totals once the whole import is done.
  *
  * Each batch is sent as soon as it has been read. The production server has
- * under 1 GB of memory, so never hold the whole file (200 MB+) at once.
+ * under 1 GB of memory, so never hold the whole file (650 MB+) at once.
  */
 export default async function doImport(typesenseClient, fileName, log = logger) {
   let totalSuccess = 0;

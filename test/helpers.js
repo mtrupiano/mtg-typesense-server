@@ -39,7 +39,7 @@ export function makeCards(n) {
  * @param {{failIds?: string[], collectionExists?: boolean}} [opts]
  */
 export async function startFakeTypesense({failIds = [], collectionExists = false} = {}) {
-  const state = {collectionExists, documents: new Map(), importRequests: 0};
+  const state = {collectionExists, documents: new Map(), importRequests: 0, importConnectionHeaders: []};
   const server = await listen((req, res, body) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/health") return json(res, 200, {ok: true});
@@ -54,6 +54,7 @@ export async function startFakeTypesense({failIds = [], collectionExists = false
     }
     if (url.pathname === "/collections/cards/documents/import") {
       state.importRequests++;
+      state.importConnectionHeaders.push(req.headers.connection);
       const results = body
         .split("\n")
         .filter(Boolean)
@@ -81,22 +82,22 @@ export async function startFakeScryfall(cards) {
   const gz = gzipSync(cards.map((c) => JSON.stringify(c)).join("\n") + "\n");
   let port;
   const server = await listen((req, res) => {
-    if (req.url === "/bulk-data/oracle-cards") {
+    if (req.url === "/bulk-data/default-cards") {
       return json(res, 200, {
         object: "bulk_data",
-        type: "oracle_cards",
-        jsonl_download_uri: `http://127.0.0.1:${port}/oracle-cards.jsonl.gz`,
+        type: "default_cards",
+        jsonl_download_uri: `http://127.0.0.1:${port}/default-cards.jsonl.gz`,
         compressed_size: gz.length,
       });
     }
-    if (req.url === "/oracle-cards.jsonl.gz") {
+    if (req.url === "/default-cards.jsonl.gz") {
       res.writeHead(200, {"content-type": "application/gzip", "content-length": gz.length});
       return res.end(gz);
     }
     json(res, 404, {});
   });
   port = server.port;
-  return {...server, bulkDataUrl: `http://127.0.0.1:${port}/bulk-data/oracle-cards`};
+  return {...server, bulkDataUrl: `http://127.0.0.1:${port}/bulk-data/default-cards`};
 }
 
 /** Fake Healthchecks.io: records every ping as {path, body}. */

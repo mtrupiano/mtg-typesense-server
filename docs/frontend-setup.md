@@ -265,13 +265,25 @@ export async function searchCards(q, page = 1) {
     query_by: "name,type_line,oracle_text",
     query_by_weights: "3,2,1", // name matches rank highest
     infix: "fallback", // match inside words if nothing else matches
+    group_by: "oracle_id", // one result per card, not one per printing
+    group_limit: 1,
+    group_missing_values: false, // keep cards without an oracle_id separate
     include_fields: "id,name,type_line,oracle_text,mana_cost,image_uris,card_faces",
     per_page: 20, // 250 at most
     page,
   });
-  return { total: result.found, cards: result.hits.map((hit) => hit.document) };
+  // Grouped results are in grouped_hits, not hits
+  const cards = result.grouped_hits.map((group) => group.hits[0].document);
+  return { total: result.found, cards };
 }
 ```
+
+The index has one entry per printing, so without `group_by` a search for
+"Lightning Bolt" returns it dozens of times. With it, `found` is an approximate
+count of cards, so don't rely on it being exact. To list a card's printings, leave
+the `group_*` settings out and use `filter_by: "oracle_id:=<id>"`. Grouping needs
+`oracle_id` to be indexed; for an existing collection, see
+[step 9](#9-add-filters-and-sorting-optional).
 
 `include_fields` matters: full Scryfall cards are large. If you search on every
 keystroke, wait about 200 ms after typing stops, and ignore responses that
@@ -307,6 +319,9 @@ const { searchClient } = new TypesenseInstantSearchAdapter({
     query_by: "name,type_line,oracle_text",
     query_by_weights: "3,2,1",
     infix: "fallback",
+    group_by: "oracle_id", // one result per card, not one per printing
+    group_limit: 1,
+    group_missing_values: false,
   },
 });
 
@@ -323,7 +338,7 @@ export function CardSearch() {
 
 ### Double-faced cards
 
-About 3,000 cards have no top-level `image_uris`, and about 3,400 have no
+About 4,400 entries have no top-level `image_uris`, and about 5,400 have no
 top-level `oracle_text`. For those, the values are in `card_faces`:
 
 ```js
@@ -338,6 +353,7 @@ Besides the three searchable fields, the scraper's schema indexes these:
 
 | Field | Type | Use it to |
 | --- | --- | --- |
+| `oracle_id` | string | group printings of a card, filter |
 | `layout` | string | filter, facet |
 | `cmc` | float | filter, sort, facet |
 | `released_at` | string (`YYYY-MM-DD`) | sort, filter by exact date |
@@ -358,6 +374,7 @@ curl -s -X PATCH http://127.0.0.1:8108/collections/cards \
   -H "X-TYPESENSE-API-KEY: $ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{"fields":[
+    {"name":"oracle_id","type":"string","optional":true,"facet":true},
     {"name":"layout","type":"string","optional":true,"facet":true},
     {"name":"cmc","type":"float","optional":true,"facet":true},
     {"name":"released_at","type":"string","optional":true,"sort":true},

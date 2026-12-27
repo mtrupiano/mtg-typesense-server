@@ -66,6 +66,16 @@ test("creates the collection, imports all cards and pings start + success", asyn
   assert.equal(lastRun.runId, result.runId);
 });
 
+test("doesn't reuse import connections, which would keep sent batches in memory", async (t) => {
+  const typesense = await startFakeTypesense();
+  t.after(() => typesense.close());
+  process.env.TYPESENSE_PORT = String(typesense.port);
+
+  await runScrape("test");
+
+  assert.deepEqual(typesense.state.importConnectionHeaders, ["close", "close", "close"]);
+});
+
 test("reports documents Typesense rejects without failing the run", async (t) => {
   const typesense = await startFakeTypesense({
     collectionExists: true,

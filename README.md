@@ -2,8 +2,10 @@
 
 Keeps a [Typesense](https://typesense.org) search index of Magic: The Gathering
 cards up to date. A small Node service downloads Scryfall's
-[oracle-cards bulk file](https://scryfall.com/docs/api/bulk-data) once a week
-and upserts every card into a `cards` collection.
+[default-cards bulk file](https://scryfall.com/docs/api/bulk-data) once a week
+and upserts every card into a `cards` collection. That file has one entry per
+printing, about 120,000 in all, so group searches by `oracle_id` to show each
+card once.
 
 ## How it works
 
@@ -24,9 +26,9 @@ Only one scrape runs at a time. Cards are never deleted from the index, only
 added or updated.
 
 The collection declares `name`, `type_line` and `oracle_text` as searchable
-fields, all with infix search enabled. It also indexes `layout`, `cmc`,
-`released_at`, `edhrec_rank`, `color_identity`, `rarity` and `set_name` for
-filtering, sorting and faceting. The other Scryfall fields are stored and
+fields, all with infix search enabled. It also indexes `oracle_id`, `layout`,
+`cmc`, `released_at`, `edhrec_rank`, `color_identity`, `rarity` and `set_name`
+for grouping, filtering, sorting and faceting. The other Scryfall fields are stored and
 returned with each card, but aren't indexed.
 
 The schema only applies when the collection is created. To add fields to an
