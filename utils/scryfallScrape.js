@@ -23,7 +23,8 @@ const scryfall = axios.create({
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 /**
- * Downloads the Scryfall oracle-cards bulk file and upserts it into Typesense.
+ * Downloads the Scryfall default-cards bulk file and upserts it into Typesense.
+ * That file has one entry per printing, so the same card appears many times.
  * Call it through runScrape(), which adds run tracking and heartbeat pings.
  */
 export default async function scrape(log = logger) {
@@ -48,9 +49,9 @@ export default async function scrape(log = logger) {
   // tests can point it at a local fake.
   const bulkDataUrl =
     process.env.SCRYFALL_BULK_DATA_URL ??
-    "https://api.scryfall.com/bulk-data/oracle-cards";
+    "https://api.scryfall.com/bulk-data/default-cards";
   // Unique name in the temp dir, so concurrent runs or tests never share a file
-  const filePath = join(tmpdir(), `scryfall-oracle-cards-${randomUUID()}.jsonl`);
+  const filePath = join(tmpdir(), `scryfall-default-cards-${randomUUID()}.jsonl`);
 
   const signal = AbortSignal.timeout(
     Number(process.env.SCRYFALL_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS
@@ -116,6 +117,8 @@ function createCardsCollection(client) {
       },
       // For filtering, sorting and faceting. Keep in sync with the PATCH command
       // in docs/frontend-setup.md, which adds these to an existing collection.
+      // Shared by all printings of a card, so searches can group by it
+      {name: "oracle_id", type: "string", optional: true, facet: true},
       {name: "layout", type: "string", optional: true, facet: true},
       {name: "cmc", type: "float", optional: true, facet: true},
       // An ISO date string: sorts correctly, but can't be filtered by range
